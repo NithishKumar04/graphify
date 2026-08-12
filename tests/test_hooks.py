@@ -661,6 +661,51 @@ def test_install_preserves_existing_gitattributes(tmp_path):
     assert "merge=graphify" in content
 
 
+def test_install_skips_merge_attribute_for_ignored_graph(tmp_path, monkeypatch):
+    """An untracked ignored graph cannot participate in a merge (#2595)."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    repo = _make_git_repo(tmp_path)
+    (repo / ".gitignore").write_text("/graphify-out/\n", encoding="utf-8")
+    existing_attrs = b"*.png binary\n"
+    (repo / ".gitattributes").write_bytes(existing_attrs)
+
+    result = install(repo)
+
+    assert (repo / ".gitattributes").read_bytes() == existing_attrs
+    assert "ignored" in result
+    configured = subprocess.run(
+        ["git", "-C", str(repo), "config", "--get", "merge.graphify.driver"],
+        capture_output=True,
+        text=True,
+    )
+    assert configured.returncode == 0
+    assert "merge-driver %O %A %B" in configured.stdout
+    assert "merge driver: registered (graph ignored" in status(repo)
+    assert "partially registered" not in status(repo)
+
+
+def test_install_keeps_merge_attribute_for_tracked_ignored_graph(tmp_path, monkeypatch):
+    """A tracked graph still merges even when a later ignore rule matches it."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    repo = _make_git_repo(tmp_path)
+    graph = repo / "graphify-out" / "graph.json"
+    graph.parent.mkdir()
+    graph.write_text("{}", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(repo), "add", "-f", "graphify-out/graph.json"],
+        check=True,
+        capture_output=True,
+    )
+    (repo / ".gitignore").write_text("/graphify-out/\n", encoding="utf-8")
+
+    install(repo)
+
+    attrs = (repo / ".gitattributes").read_text(encoding="utf-8")
+    assert "graphify-out/graph.json merge=graphify" in attrs
+
+
 def test_uninstall_removes_merge_driver_keeps_other_attrs(tmp_path):
     """uninstall() must unset merge.graphify.* and remove only the graphify
     .gitattributes line, keeping the file when other entries exist."""

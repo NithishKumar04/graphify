@@ -518,6 +518,16 @@ def _pinned_python() -> str:
     return sys.executable
 
 
+def _merge_graph_path() -> str:
+    """Return the repository-relative graph path used by the merge driver."""
+    from graphify.paths import GRAPHIFY_OUT
+
+    out = GRAPHIFY_OUT
+    if not out or Path(out).is_absolute() or "\\" in out:
+        out = "graphify-out"
+    return f"{out.rstrip('/')}/graph.json"
+
+
 def _merge_attr_line() -> str:
     """The .gitattributes line assigning the graphify merge driver to graph.json.
 
@@ -526,11 +536,28 @@ def _merge_attr_line() -> str:
     absolute output-dir override cannot be expressed there — fall back to the
     default name in that case.
     """
-    from graphify.paths import GRAPHIFY_OUT
-    out = GRAPHIFY_OUT
-    if not out or Path(out).is_absolute() or "\\" in out:
-        out = "graphify-out"
-    return f"{out.rstrip('/')}/graph.json merge=graphify"
+    return f"{_merge_graph_path()} merge=graphify"
+
+
+def _merge_graph_is_ignored(root: Path) -> bool:
+    """Return True when the untracked graph is excluded by Git ignore rules.
+
+    ``git check-ignore`` deliberately reports tracked files as not ignored. That
+    distinction matters: an already-tracked graph still participates in merges
+    even if a later ignore rule matches its path, so it still needs the attribute.
+    Any Git error fails open to the existing attribute behavior.
+    """
+    import subprocess as _sp
+
+    try:
+        result = _sp.run(
+            ["git", "-C", str(root), "check-ignore", "--quiet", "--", _merge_graph_path()],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
 
 
 def _has_merge_attr(content: str) -> bool:
@@ -577,6 +604,12 @@ def _register_merge_driver(root: Path) -> str:
             )
     except (OSError, _sp.CalledProcessError) as exc:
         return f"not registered (git config failed: {exc})"
+
+    if _merge_graph_is_ignored(root):
+        return (
+            f"registered in git config ({_merge_graph_path()} is ignored; "
+            ".gitattributes unchanged)"
+        )
 
     line = _merge_attr_line()
     attrs = root / ".gitattributes"
@@ -638,6 +671,8 @@ def _merge_driver_status(root: Path) -> str:
     attr_ok = attrs.exists() and _has_merge_attr(attrs.read_text(encoding="utf-8"))
     if cfg_ok and attr_ok:
         return "registered"
+    if cfg_ok and _merge_graph_is_ignored(root):
+        return "registered (graph ignored; .gitattributes not required)"
     if cfg_ok:
         return "partially registered (git config set, .gitattributes line missing)"
     if attr_ok:
