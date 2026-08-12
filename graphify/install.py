@@ -1544,6 +1544,20 @@ def _agents_platform_uninstall(project_dir: Path | None = None) -> None:
     if removed:
         print("skill removed")
     _agents_uninstall(project_dir or Path("."), platform="agents")
+
+
+def _opencode_install(project_dir: Path | None = None) -> None:
+    """Install every user-scoped artifact required by the OpenCode command."""
+    _copy_skill_file("opencode")
+    _agents_install(project_dir or Path("."), "opencode")
+
+
+def _opencode_uninstall(project_dir: Path | None = None) -> None:
+    """Remove the user-scoped skill and workspace OpenCode integration."""
+    _remove_skill_file("opencode")
+    _agents_uninstall(project_dir or Path("."), platform="opencode")
+
+
 def _project_install(platform_name: str, project_dir: Path | None = None, strict: bool = False) -> None:
     """Install platform skill/config files in the current project."""
     project_dir = project_dir or Path(".")
@@ -2261,11 +2275,15 @@ def dispatch_install_cli(cmd: str) -> bool:
         if subcmd == "install":
             if "--project" in sys.argv[3:]:
                 _project_install(cmd, Path("."))
+            elif cmd == "opencode":
+                _opencode_install(Path("."))
             else:
                 _agents_install(Path("."), cmd)
         elif subcmd == "uninstall":
             if "--project" in sys.argv[3:]:
                 _project_uninstall(cmd, Path("."))
+            elif cmd == "opencode":
+                _opencode_uninstall(Path("."))
             else:
                 _agents_uninstall(Path("."), platform=cmd)
                 if cmd == "codex":

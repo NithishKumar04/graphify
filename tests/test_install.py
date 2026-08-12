@@ -67,6 +67,34 @@ def test_install_positional_platform_opencode(tmp_path, monkeypatch):
     assert not (tmp_path / ".claude" / "skills" / "graphify" / "SKILL.md").exists()
 
 
+def test_opencode_command_installs_and_uninstalls_global_skill(tmp_path, monkeypatch):
+    """The documented platform command must install every OpenCode artifact (#2670)."""
+    from graphify.__main__ import main
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    skill_dir = home / ".config" / "opencode" / "skills" / "graphify"
+
+    monkeypatch.chdir(project)
+    with patch("graphify.__main__.Path.home", return_value=home):
+        monkeypatch.setattr(sys, "argv", ["graphify", "opencode", "install"])
+        main()
+
+        assert (skill_dir / "SKILL.md").exists()
+        assert (skill_dir / "references").is_dir()
+        assert (skill_dir / ".graphify_version").exists()
+        assert (project / "AGENTS.md").exists()
+        assert (project / ".opencode" / "plugins" / "graphify.js").exists()
+
+        monkeypatch.setattr(sys, "argv", ["graphify", "opencode", "uninstall"])
+        main()
+
+    assert not (skill_dir / "SKILL.md").exists()
+    assert not (skill_dir / "references").exists()
+    assert not (skill_dir / ".graphify_version").exists()
+
+
 def test_install_project_claude_writes_project_scope(tmp_path, monkeypatch, capsys):
     from graphify.__main__ import main
     home = tmp_path / "home"
