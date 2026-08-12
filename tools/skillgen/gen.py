@@ -1076,6 +1076,33 @@ def _is_shebang_allowlist_fix_line(line: str) -> bool:
     return "[!a-zA-Z0-9/_." in line
 
 
+def _is_shebang_argument_fix_line(line: str) -> bool:
+    """Whether a line belongs to the pipx shebang-argument fix (#2629).
+
+    pipx launchers can append -E to the Python shebang. The old probes treated
+    the whole post-shebang string as a filesystem path, then pinned an unverified
+    python3 in the subcommand guard. The replacement separates the command token
+    from optional arguments and verifies shebang and fallback interpreters.
+    """
+    stripped = line.strip()
+    return (
+        ('head -1 "$GRAPHIFY_BIN"' in stripped and (
+            "_SHEBANG" in stripped or stripped.startswith("PYTHON=")
+        ))
+        or stripped.startswith("_SHEBANG=$(printf ")
+        or stripped in {'PYTHON=""', 'PYTHON="python3"', '_SHEBANG=""'}
+        or (
+            stripped.startswith('[ -z "$_SHEBANG" ]')
+            and '"import graphify"' in stripped
+        )
+        or (
+            stripped.startswith('if [ -z "$PYTHON" ] && command -v ')
+            and '"import graphify"' in stripped
+        )
+        or "could not locate a Python with graphify installed" in stripped
+    )
+
+
 def _is_obsidian_usage_comment_line(line: str) -> bool:
     """Whether a line is part of the ``/graphify`` usage-comment fix (#1681).
 
@@ -1159,6 +1186,7 @@ _SANCTIONED_MONOLITH_DIFFS = (
     _is_sensitive_reporting_fix_line,
     _is_no_api_key_fix_line,
     _is_shebang_allowlist_fix_line,
+    _is_shebang_argument_fix_line,
     _is_obsidian_usage_comment_line,
     _is_uv_from_interpreter_fix_line,
     _is_semantic_cache_scope_fix_line,

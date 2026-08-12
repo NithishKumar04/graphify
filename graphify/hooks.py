@@ -69,13 +69,13 @@ if [ -z "$GRAPHIFY_PYTHON" ]; then
         # a raw `head -1` reads binary into the command substitution and the
         # shell warns about ignored null bytes on every commit.
         case "$GRAPHIFY_BIN" in
-            *.exe) _SHEBANG="" ;;
-            *)     _SHEBANG=$(head -c 256 "$GRAPHIFY_BIN" 2>/dev/null | tr -d '\\000' | head -n 1 | sed 's/^#![[:space:]]*//') ;;
+            *.exe) _SHEBANG_LINE="" ;;
+            *)     _SHEBANG_LINE=$(head -c 256 "$GRAPHIFY_BIN" 2>/dev/null | tr -d '\\000' | head -n 1 | sed 's/^#![[:space:]]*//') ;;
         esac
-        case "$_SHEBANG" in
-            */env\\ *) GRAPHIFY_PYTHON="${_SHEBANG#*/env }" ;;
-            *)         GRAPHIFY_PYTHON="$_SHEBANG" ;;
-        esac
+        # A shebang may carry interpreter arguments (pipx uses ``python -E``).
+        # Extract only the command token the kernel executes; treating the full
+        # line as a path makes every allowlist/import probe fail (#2629).
+        GRAPHIFY_PYTHON=$(printf '%s\\n' "$_SHEBANG_LINE" | sed 's|^.*/env[[:space:]][[:space:]]*||; s|^-S[[:space:]][[:space:]]*||; s|[[:space:]].*$||')
         # Allowlist: only keep characters valid in a filesystem path to prevent
         # injection if the shebang contains shell metacharacters.
         case "$GRAPHIFY_PYTHON" in

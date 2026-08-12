@@ -159,7 +159,50 @@ def test_hooks_dir_accepts_absolute_git_hooks_path(tmp_path, monkeypatch):
 def test_hook_skips_head_on_exe():
     """Hook script must skip shebang extraction for .exe binaries (Windows)."""
     from graphify.hooks import _PYTHON_DETECT
-    assert "*.exe) _SHEBANG=" in _PYTHON_DETECT or '*.exe)' in _PYTHON_DETECT
+    assert "*.exe) _SHEBANG_LINE=" in _PYTHON_DETECT or '*.exe)' in _PYTHON_DETECT
+
+
+@pytest.mark.skipif(os.name == "nt", reason="executes the generated POSIX hook")
+@pytest.mark.parametrize("shebang_kind", ["absolute", "env", "env-split"])
+def test_hook_shebang_probe_strips_interpreter_arguments(tmp_path, shebang_kind):
+    """pipx launchers append flags such as ``-E`` to their shebang (#2629)."""
+    from graphify.hooks import _PYTHON_DETECT
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_python = bin_dir / "isolated-python"
+    fake_python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_python.chmod(0o755)
+    launcher = bin_dir / "graphify"
+    if shebang_kind == "absolute":
+        shebang = f"#!{fake_python} -E\n"
+        expected = str(fake_python)
+    elif shebang_kind == "env":
+        shebang = "#!/usr/bin/env isolated-python -E\n"
+        expected = fake_python.name
+    else:
+        shebang = "#!/usr/bin/env -S isolated-python -E\n"
+        expected = fake_python.name
+    launcher.write_text(shebang, encoding="utf-8")
+    launcher.chmod(0o755)
+    # Prevent the fallback from hiding a failed shebang parse.
+    fallback = bin_dir / "python3"
+    fallback.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fallback.chmod(0o755)
+
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join((str(bin_dir), "/usr/bin", "/bin"))
+    probe = _PYTHON_DETECT + '\nprintf "%s" "$GRAPHIFY_PYTHON"\n'
+    result = subprocess.run(
+        ["/bin/sh", "-c", probe],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout == expected
 
 
 def test_install_embeds_pinned_interpreter(tmp_path):

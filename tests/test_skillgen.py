@@ -8,6 +8,8 @@ lives only in the references, and no reference duplicates core content.
 """
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -419,6 +421,50 @@ def test_windows_and_posix_cores_have_step_and_2490_parity():
     line_2490 = "to_json(G, communities, 'graphify-out/graph.json', community_labels=labels)"
     assert line_2490 in claude_core, "skill.md lost the #2490 Step-5 re-export"
     assert line_2490 in windows_core, "skill-windows.md lost the #2490 Step-5 re-export"
+
+
+def test_posix_interpreter_probes_strip_shebang_arguments():
+    """Every POSIX skill must parse pipx flags and verify fallback interpreters (#2629)."""
+    for key, platform in gen.load_platforms().items():
+        if platform.shell == "powershell":
+            continue
+        core = gen.render(platform)[0].content
+        expected_probes = 1 if key == "aider" else 2
+        assert core.count("_SHEBANG_LINE=") >= expected_probes, key
+        assert "s|[[:space:]].*$||" in core, key
+        assert 'head -1 "$GRAPHIFY_BIN" | tr -d' not in core, key
+        if "## Interpreter guard for subcommands" in core:
+            assert 'command -v python3' in core, key
+            assert 'python3 -c "import graphify"' in core, key
+            assert 'could not locate a Python with graphify installed' in core, key
+
+
+@pytest.mark.skipif(os.name == "nt", reason="executes the rendered POSIX guard")
+def test_rendered_posix_guard_executes_pipx_shebang(tmp_path):
+    core = gen.render(gen.load_platforms()["claude"])[0].content
+    section = core.split("## Interpreter guard for subcommands", 1)[1]
+    fence = chr(96) * 3
+    guard = section.split(f"{fence}bash\n", 1)[1].split(f"\n{fence}", 1)[0]
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    launcher = bin_dir / "graphify"
+    launcher.write_text(f"#!{sys.executable} -E\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join((str(bin_dir), "/usr/bin", "/bin"))
+
+    subprocess.run(
+        ["/bin/sh", "-c", guard],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    pinned = (tmp_path / "graphify-out" / ".graphify_python").read_text(encoding="utf-8")
+    assert pinned == sys.executable
 
 
 def test_windows_python_step_bodies_match_posix_verbatim():
