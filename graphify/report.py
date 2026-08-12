@@ -2,7 +2,31 @@
 from __future__ import annotations
 import re
 from datetime import date
+from pathlib import Path, PurePosixPath
 import networkx as nx
+
+
+def _report_root_label(root: str) -> str:
+    """Return a stable, host-independent label for the report header.
+
+    Reports are commonly committed, so the title must not reveal the build
+    machine's absolute checkout path or change when the same project is invoked
+    by dot, a relative path, or an absolute path. A project basename supplies
+    useful identity without carrying parent directories or drive prefixes.
+    """
+    raw = str(root).replace("\r", " ").replace("\n", " ").strip()
+    normalized = raw.replace("\\", "/")
+    if normalized in ("", ".", "./", "..", "../"):
+        try:
+            resolved_name = Path(raw or ".").resolve().name
+        except (OSError, RuntimeError):
+            resolved_name = ""
+        return resolved_name or "root"
+
+    normalized = normalized.rstrip("/")
+    if not normalized or re.fullmatch(r"[A-Za-z]:", normalized):
+        return "root"
+    return PurePosixPath(normalized).name or "root"
 
 
 def _safe_community_name(label: str) -> str:
@@ -101,7 +125,7 @@ def generate(
     inf_avg = round(sum(inf_scores) / len(inf_scores), 2) if inf_scores else None
 
     lines = [
-        f"# Graph Report - {root}  ({today})",
+        f"# Graph Report - {_report_root_label(root)}  ({today})",
         "",
         "## Corpus Check",
     ]

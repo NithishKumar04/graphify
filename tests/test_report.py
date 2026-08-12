@@ -24,6 +24,43 @@ def test_report_contains_header():
     report = generate(G, communities, cohesion, labels, gods, surprises, detection, tokens, "./project")
     assert "# Graph Report" in report
 
+
+def test_report_header_uses_portable_root_label(tmp_path):
+    G, communities, cohesion, labels, gods, surprises, detection, tokens = make_inputs()
+    absolute_root = tmp_path / "Users" / "nithish" / "projects" / "graphify-demo"
+
+    report = generate(
+        G,
+        communities,
+        cohesion,
+        labels,
+        gods,
+        surprises,
+        detection,
+        tokens,
+        str(absolute_root),
+    )
+    header = report.splitlines()[0]
+
+    assert header.startswith("# Graph Report - graphify-demo  (")
+    assert str(tmp_path) not in header
+    assert "Users" not in header
+    assert "nithish" not in header
+
+
+def test_report_root_label_is_cross_platform_and_invocation_stable(tmp_path, monkeypatch):
+    from graphify.report import _report_root_label
+
+    project = tmp_path / "workspace"
+    project.mkdir()
+    monkeypatch.chdir(project)
+
+    assert _report_root_label(".") == "workspace"
+    assert _report_root_label(str(project)) == "workspace"
+    assert _report_root_label("parent/workspace") == "workspace"
+    assert _report_root_label(r"C:\Users\someone\workspace") == "workspace"
+
+
 def test_report_contains_corpus_check():
     G, communities, cohesion, labels, gods, surprises, detection, tokens = make_inputs()
     report = generate(G, communities, cohesion, labels, gods, surprises, detection, tokens, "./project")
