@@ -2658,6 +2658,13 @@ def _extract_generic(
     # same-named, explicitly typed receiver in a different method.
     csharp_field_types: dict[str, dict[str, str]] = {}
     csharp_method_scopes: dict[int, tuple[object, str]] = {}
+    # JS/TS named functions declared inside another function are local symbols,
+    # not file-level exports. Keep their lexical ownership explicit so they get
+    # stable parent-qualified IDs and bare calls resolve to the right same-named
+    # declaration without leaking those locals into the module-wide name index.
+    nested_function_nids: set[str] = set()
+    nested_function_targets: dict[tuple[str, str], str] = {}
+    function_parent_by_nid: dict[str, str] = {}
 
     csharp_interface_names: set[str] = set()
     if config.ts_module == "tree_sitter_c_sharp":
@@ -2737,7 +2744,11 @@ def _extract_generic(
     file_nid = _make_id(str(path))
     add_node(file_nid, path.name, 1)
 
-    def walk(node, parent_class_nid: str | None = None) -> None:
+    def walk(
+        node,
+        parent_class_nid: str | None = None,
+        parent_function_nid: str | None = None,
+    ) -> None:
         t = node.type
 
         # Import types
@@ -3735,6 +3746,18 @@ def _extract_generic(
                 func_nid = _make_id(parent_class_nid, func_name)
                 add_node(func_nid, f".{func_name}()", line)
                 add_edge(parent_class_nid, func_nid, "method", line)
+            elif parent_function_nid:
+                func_nid = _make_id(parent_function_nid, func_name)
+                add_node(
+                    func_nid,
+                    f"{func_name}()",
+                    line,
+                    metadata={"is_nested_function": True},
+                )
+                add_edge(parent_function_nid, func_nid, "contains", line)
+                nested_function_nids.add(func_nid)
+                nested_function_targets[(parent_function_nid, func_name)] = func_nid
+                function_parent_by_nid[func_nid] = parent_function_nid
             else:
                 func_nid = _make_id(stem, func_name)
                 add_node(func_nid, f"{func_name}()", line)
@@ -4101,6 +4124,28 @@ def _extract_generic(
                 if config.ts_module == "tree_sitter_c_sharp" and parent_class_nid:
                     csharp_method_scopes[id(body)] = (node, parent_class_nid)
                 function_bodies.append((func_nid, body))
+                if config.ts_module in (
+                    "tree_sitter_javascript",
+                    "tree_sitter_typescript",
+                ):
+                    # The main declaration walk intentionally does not recurse
+                    # through function bodies. Discover only nested NAMED
+                    # declarations here; calls are handled later by walk_calls,
+                    # and arrows/function expressions retain their existing
+                    # attribution behavior. Stop at every nested scope boundary
+                    # because that scope either owns its own scan (named function)
+                    # or is already handled by the closure/class machinery.
+                    def walk_nested_declarations(container) -> None:
+                        for child in container.children:
+                            if child.type in (
+                                "function_declaration",
+                                "generator_function_declaration",
+                            ):
+                                walk(child, parent_function_nid=func_nid)
+                            elif child.type not in _JS_SCOPE_BOUNDARY:
+                                walk_nested_declarations(child)
+
+                    walk_nested_declarations(body)
                 if config.ts_module == "tree_sitter_kotlin":
                     # #2347: Kotlin anonymous objects (`object : Foo { … }`,
                     # node type `object_literal`). The function branch never
@@ -4331,7 +4376,7 @@ def _extract_generic(
     nid_to_sf: dict[str, str] = {}
     for n in nodes:
         nid_to_sf[n["id"]] = str(n.get("source_file") or "")
-        if n.get("type") == "namespace":
+        if n.get("type") == "namespace" or n["id"] in nested_function_nids:
             continue
         raw = n["label"]
         normalised = raw.strip("()").lstrip(".")
@@ -4366,6 +4411,16 @@ def _extract_generic(
         for body_id, (method_node, class_nid) in csharp_method_scopes.items()
     }
 
+    def resolve_js_lexical_function(caller_nid: str, name: str) -> str | None:
+        """Resolve a nested JS/TS declaration through its enclosing functions."""
+        scope_nid: str | None = caller_nid
+        while scope_nid is not None:
+            target = nested_function_targets.get((scope_nid, name))
+            if target is not None:
+                return target
+            scope_nid = function_parent_by_nid.get(scope_nid)
+        return None
+
     def _emit_indirect_by_name(ident_name: str, loc_node, scope_nid: str,
                                context: str) -> None:
         """Resolve a name that is referenced AS A VALUE to a real callable def and emit
@@ -4377,7 +4432,11 @@ def _extract_generic(
         string names an ATTRIBUTE and is never shadowed by a local, so that path passes
         the name straight through. ``loc_node`` supplies the source line.
         """
-        ref_nid = label_to_nid.get(ident_name)
+        ref_nid = None
+        if config.ts_module in ("tree_sitter_javascript", "tree_sitter_typescript"):
+            ref_nid = resolve_js_lexical_function(scope_nid, ident_name)
+        if ref_nid is None:
+            ref_nid = label_to_nid.get(ident_name)
         # Defer to the cross-file resolver when the name is not defined in this file
         # (`from .h import fn`), or resolves to an import-surfaced FOREIGN symbol whose
         # definition (and callability) lives in another file (JS/TS named imports map
@@ -4873,7 +4932,15 @@ def _extract_generic(
                 ):
                     tgt_nid = None
                 else:
-                    tgt_nid = label_to_nid.get(callee_name)
+                    if config.ts_module in (
+                        "tree_sitter_javascript",
+                        "tree_sitter_typescript",
+                    ):
+                        tgt_nid = resolve_js_lexical_function(caller_nid, callee_name)
+                    else:
+                        tgt_nid = None
+                    if tgt_nid is None:
+                        tgt_nid = label_to_nid.get(callee_name)
                 if tgt_nid and tgt_nid != caller_nid:
                     pair = (caller_nid, tgt_nid)
                     if pair not in seen_call_pairs:

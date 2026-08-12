@@ -6105,6 +6105,11 @@ def extract(
     for n in resolution_nodes:
         if n.get("file_type") == "rationale" or n.get("type") == "namespace":
             continue
+        metadata = n.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("is_nested_function"):
+            # Function-local declarations are not importable module symbols.
+            # Their calls are resolved lexically inside the per-file extractor.
+            continue
         raw = n.get("label", "")
         normalised = raw.strip("()").lstrip(".")
         if normalised:
